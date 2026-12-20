@@ -173,7 +173,7 @@ const TEXT_FACE: Record<Kind, string> = {
 
 // ---------- hooks ----------
 
-const POWER_AT = 10 // steps in one turn before he powers up
+const POWER_AT = 5 // steps in one turn before he powers up
 
 export const register: Register = on => {
   let clearTimer: { cancel: () => void } | null = null

@@ -1,6 +1,6 @@
 # working-buddy
 
-A small Claude Code add-on. While Claude works, a little pixel-art robot and a progress bar appear above the prompt box, with a line saying what Claude is doing right now (reading a file, searching, editing, running a command, updating an artifact). The robot holds a different prop for each kind of work and does a happy hop when the turn is done. On a big job (10 or more steps) he powers up: energy swirls around him, a flash, and he turns golden with a little crown for the rest of that job.
+A small Claude Code add-on. While Claude works, a little pixel-art robot and a progress bar appear above the prompt box, with a line saying what Claude is doing right now (reading a file, searching, editing, running a command, updating an artifact). The robot holds a different prop for each kind of work and does a happy hop when the turn is done. On a big job (5 or more steps) he powers up: energy swirls around him, a flash, and he turns golden with a little crown for the rest of that job.
 
 ## Install
 
