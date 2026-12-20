@@ -14,3 +14,15 @@ test('he powers up on a big job and stays golden', async ($, on) => {
   expect(svg?.props.alt).toContain('Powering up')
   await ui.unmount()
 })
+
+test('/power-up makes him power up on demand', async ($, on) => {
+  let t = 1000
+  on('clock.now', () => ({ value: (t += 500) }))
+  on('clock.after', () => ({ value: { cancel: () => {} } }) as never)
+  const out = await $.command.run({ command: 'power-up', args: '' } as never)
+  expect(out.text).toBe('Powering up!')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  const svg = await ui.find({ type: 'Svg' } as never) as unknown as { props: { alt: string } } | undefined
+  expect(svg?.props.alt).toContain('Powering up')
+  await ui.unmount()
+})

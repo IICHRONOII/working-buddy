@@ -178,6 +178,30 @@ const POWER_AT = 5 // steps in one turn before he powers up
 export const register: Register = on => {
   let clearTimer: { cancel: () => void } | null = null
 
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'power-up', description: 'Make the working buddy power up right now' })
+    return next(e)
+  })
+
+  // /power-up: show the power-up on demand, mid-job or between jobs
+  on('command.run', { command: 'power-up' }, async $ => {
+    try {
+      const now = await $.clock.now()
+      const w = await read($, work)
+      clearTimer?.cancel(); clearTimer = null
+      if (w && w.active) {
+        await update($, work, (x): Work | null => x && x.active ? { ...x, kind: 'powering', label: 'Powering up!', powered: true, chargeUntil: now + 3000 } : x)
+      } else {
+        await update($, work, () => ({ active: false, kind: 'powering', label: 'Powering up!', steps: 0, startedAt: now, summary: 'charging…', powered: true, chargeUntil: now + 3000 }) as Work)
+        clearTimer = $.clock.after(3200, () => {
+          void update($, work, (x): Work | null => (x && !x.active ? { ...x, kind: 'done', label: 'Fully powered up', summary: '' } : x))
+          clearTimer = $.clock.after(8000, () => { void update($, work, x => (x && !x.active ? null : x)) })
+        })
+      }
+      return { text: 'Powering up!', isTextDisplayOnly: true as const }
+    } catch { return { text: "Couldn't power up just now." } }
+  })
+
   on('turn.start', async ($, e, next) => {
     clearTimer?.cancel(); clearTimer = null
     const now = await $.clock.now()
