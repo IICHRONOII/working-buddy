@@ -1,0 +1,21 @@
+# working-buddy
+
+A small Claude Code add-on. While Claude works, a little pixel-art robot and a progress bar appear above the prompt box, with a line saying what Claude is doing right now (reading a file, searching, editing, running a command, updating an artifact). The robot holds a different prop for each kind of work and does a happy hop when the turn is done.
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install working-buddy --marketplace IICHRONOII/working-buddy
+```
+
+Answer `y` to add the marketplace, then pick a scope (user scope makes it show in every session).
+
+From a shell:
+
+```
+claude plugin install working-buddy --marketplace IICHRONOII/working-buddy
+```
+
+In the Claude desktop app: click + next to the prompt box, then Plugins, Add marketplace with `IICHRONOII/working-buddy`, then Add plugin.
