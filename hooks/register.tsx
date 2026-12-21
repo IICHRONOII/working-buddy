@@ -226,7 +226,7 @@ const TEXT_FACE: Record<Kind, string> = {
 
 // ---------- hooks ----------
 
-const POWER_AT = 5 // steps in one turn before he powers up
+const POWER_AT = 5 // he powers up as this step of a turn begins
 
 const busyOnes = (helpers: readonly Helper[]) => helpers.filter(h => h.kind !== 'done')
 const count = (n: number) => `${n} helper${n === 1 ? '' : 's'}`
@@ -307,8 +307,8 @@ export const register: Register = on => {
     if (id !== undefined) await update($, crew, hs => hs.map(h => (h.id === id ? { ...h, kind: d.kind, label: d.label } : h)))
     await update($, work, (w): Work | null => {
       if (!w || !w.active) return w
-      // a big job: after enough steps he powers up once, then stays transformed for the rest of the turn
-      if (!w.powered && w.steps >= POWER_AT) return { ...w, kind: 'powering', label: 'Powering up for a big job', powered: true, chargeUntil: now + 3000 }
+      // a big job: on reaching step POWER_AT he powers up once, then stays transformed for the rest of the turn
+      if (!w.powered && w.steps + 1 >= POWER_AT) return { ...w, kind: 'powering', label: 'Powering up for a big job', powered: true, chargeUntil: now + 3000 }
       if (w.chargeUntil && now < w.chargeUntil) return w
       // a helper's own steps show on the helper, not on the main robot
       if (id !== undefined) return w.kind === 'powering' ? { ...w, kind: 'helpers', label: 'Working with helpers' } : w
@@ -362,23 +362,26 @@ export const register: Register = on => {
       ? only ? `Helper: ${only.label}` : busy.length ? `${count(busy.length)} working` : 'Helpers finished'
       : w.label
 
-    if (!('Svg' in ui) || !('Progress' in ui)) {
+    const { Progress } = ui
+    // the bar draws its own label and figure, so they aren't repeated beside it
+    const bar = <Progress label={label} value={value} valueText={figure} color={w.active ? '#d97757' : 'success'} />
+
+    // the terminal draws no pictures: a text face stands in for the robot, beside the same bar
+    if (e.surface === 'terminal' || !('Svg' in ui)) {
       return (
         <Box gap="sm">
           <Text color="claude">{w.powered && w.kind !== 'powering' ? TEXT_FACE[w.kind].replace('[o_o]', '[★_★]').replace('[^_^]', '[★▽★]') : TEXT_FACE[w.kind]}{w.kind === 'helpers' && helpers.length ? '[o]'.repeat(Math.min(helpers.length, MAX_MINIS) - 1) : ' ' + '[o]'.repeat(Math.min(helpers.length, MAX_MINIS))}</Text>
-          <Text>{label}</Text>
-          <Text dimColor>{figure}</Text>
+          <Box flexDirection="column" flexGrow={1}>{bar}</Box>
         </Box>
       )
     }
 
-    const { Svg, Progress } = ui
+    const { Svg } = ui
     return (
       <Box gap="sm" alignItems="center">
         <Svg source={sprite(w.kind, w.powered, helpers)} alt={`Claude's helper: ${label}${team ? `, with ${team}` : ''}`} width={spriteWidth(helpers.length)} height={51} isInteractive />
-        {/* the bar draws its own label and figure, so they aren't repeated here */}
         <Box flexDirection="column" flexGrow={1}>
-          <Progress label={label} value={value} valueText={figure} color={w.active ? '#d97757' : 'success'} />
+          {bar}
         </Box>
       </Box>
     )
