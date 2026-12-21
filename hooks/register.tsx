@@ -261,11 +261,8 @@ export const register: Register = on => {
     return (
       <Box gap="sm" alignItems="center">
         <Svg source={sprite(w.kind, w.powered)} alt={`Claude's helper: ${w.label}`} width={54} height={51} isInteractive />
-        <Box flexDirection="column" flexGrow={1} gap="xs">
-          <Box gap="sm">
-            <Text bold>{w.label}</Text>
-            <Text dimColor>{figure}</Text>
-          </Box>
+        {/* the bar draws its own label and figure, so they aren't repeated here */}
+        <Box flexDirection="column" flexGrow={1}>
           <Progress label={w.label} value={value} valueText={figure} color={w.active ? '#d97757' : 'success'} />
         </Box>
       </Box>
