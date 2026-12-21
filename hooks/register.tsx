@@ -1,11 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Helper, Kind, PlanItem, Work } from '../types'
+import type { Alert, Helper, Kind, PlanItem, Work } from '../types'
 
 const work = atom({ plugin: 'working-buddy', key: 'work' } as const, null)
 const crew = atom({ plugin: 'working-buddy', key: 'crew' } as const, [])
 const plan = atom({ plugin: 'working-buddy', key: 'plan' } as const, [])
+const alert = atom({ plugin: 'working-buddy', key: 'alert' } as const, null)
 
 // ---------- what Claude is doing, in plain words ----------
 
@@ -22,6 +23,11 @@ function describe(e: { tool: string; [k: string]: unknown }): { kind: Kind; labe
     case 'Bash': return { kind: 'running', label: clip(String(e.description || 'Running a command')) }
     case 'WebFetch': case 'WebSearch': return { kind: 'searching', label: 'Looking something up online' }
     case 'Agent': return { kind: 'helpers', label: clip(`Sending a helper: ${String(e.description ?? '')}`) }
+    case 'AskUserQuestion': {
+      const first = (Array.isArray(e.questions) ? e.questions[0] : undefined) as { question?: unknown } | undefined
+      return { kind: 'thinking', label: clip(String(first?.question ?? 'Asking you something'), 80) }
+    }
+    case 'ExitPlanMode': return { kind: 'thinking', label: 'Look over the plan' }
     case 'Skill': return { kind: 'thinking', label: `Loading ${String(e.skill ?? 'a skill')}` }
   }
   const m = /^mcp__(.+?)__(.+)$/.exec(t)
@@ -33,6 +39,27 @@ function describe(e: { tool: string; [k: string]: unknown }): { kind: Kind; labe
     return { kind: 'running', label: clip(`${server}: ${words(tool)}`) }
   }
   return { kind: 'thinking', label: `Using ${words(t)}` }
+}
+
+// ---------- when Claude is waiting for the person ----------
+
+// a dialog the person opened themself ('dialog open') is no reason to wave
+const NEEDS: { [waitingFor: string]: string } = {
+  'permission prompt': 'I need your OK',
+  'input needed': 'I have a question for you',
+  'goal proposal': 'I need your OK on a goal',
+  'sandbox request': 'I need your OK for extra access',
+  'worker request': 'A helper needs your OK',
+}
+// an answer whose last line is a question leaves the next move to the person
+function closingQuestion(answer: unknown) {
+  const last = String(answer ?? '').trim().split('\n').pop()!.replace(/[*_`#>]/g, '').trim()
+  if (!last.endsWith('?')) return ''
+  return clip(last.split(/(?<=[.!?:])\s+/).pop() ?? last, 90)
+}
+const lasted = (ms: number) => {
+  const secs = Math.max(1, Math.round(ms / 1000))
+  return secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
 }
 
 // ---------- real progress: the task list Claude keeps ----------
@@ -146,6 +173,7 @@ const PROPS: Record<Kind, string[]> = {
   shipping: ['..kk..', '.kyyk.', 'kyyyyk', 'kgyygk', 'kggggk', 'kkkkkk', '......', '......'],
   helpers: ['......', '.kkk..', 'kooOk.', 'kwewk.', 'kooOk.', '.k.k..', '......', '......'],
   powering: ['......', '......', '......', '......', '......', '......', '......', '......'],
+  asking: [],
   done: ['.....k', '....ky', 'k..ky.', 'ykky..', '.yy...', '......', '......', '......'],
 }
 
@@ -170,7 +198,7 @@ const MINI = [
 ]
 const SHIRTS = [['#5aa9e6', '#3d82b8'], ['#6cc58a', '#469a63'], ['#b48ae6', '#8a62bd'], ['#f07ca8', '#c4557f'], ['#4fc4c0', '#33938f'], ['#f2a65a', '#c77f38']] as const
 const MINI_PROPS: Record<Kind, string[]> = {
-  thinking: [], helpers: [], powering: [],
+  thinking: [], helpers: [], powering: [], asking: [],
   reading: ['gpg', 'gpg', 'ggg'],
   searching: ['bb.', 'bb.', '..g'],
   writing: ['..y', '.y.', 'g..'],
@@ -203,10 +231,27 @@ const CX = 7.5 * PX, CY = 9 * PX
 const glow = (dur: string) =>
   `<ellipse cx="${CX}" cy="${CY}" rx="${7 * PX}" ry="${7.5 * PX}" fill="#ffd45c" opacity="0.18"><animate attributeName="opacity" values="0.1;0.3;0.1" dur="${dur}" repeatCount="indefinite"/></ellipse>`
 
-function body(powered: boolean) {
+function body(powered: boolean, pal?: Record<string, string>) {
   return powered
-    ? rects(BODY.slice(2), 0, 3, POWER_PAL) + rects(CROWN, 2, 0)
-    : rects(BODY, 0, 1)
+    ? rects(BODY.slice(2), 0, 3, pal ?? POWER_PAL) + rects(CROWN, 2, 0)
+    : rects(BODY, 0, 1, pal)
+}
+
+// waving for the person, with a speech bubble. Stuck until they answer, he turns blue, waves
+// fast and shows "!"; done with a question left for them, he keeps his colours and shows "?"
+const ALERT_PAL: Record<string, string> = { o: '#3d9bff', O: '#2673cc' }
+const ARM = ['kkk', 'kok', 'kok', 'kok', 'kok']
+const BUBBLE = ['.yyy.', 'yyyyy', 'yyyyy', 'yyyyy', 'yyyyy', 'yyyyy', '.yyy.']
+const BANG = ['k', 'k', 'k', '.', 'k']
+const QUERY = ['kk.', '..k', '.k.', '...', '.k.']
+function waving(powered: boolean, isStuck: boolean) {
+  const pal = isStuck ? ALERT_PAL : powered ? POWER_PAL : PAL
+  const x = 13 * PX, y = 13 * PX // his shoulder
+  const wave = `<animateTransform attributeName="transform" type="rotate" values="5 ${x} ${y};40 ${x} ${y};5 ${x} ${y}" dur="${isStuck ? 0.45 : 0.9}s" repeatCount="indefinite"/>`
+  const hop = `<animateTransform attributeName="transform" type="translate" values="0 0;0 -${PX};0 0" dur="${isStuck ? 0.45 : 0.9}s" repeatCount="indefinite"/>`
+  const pulse = isStuck ? `<animate attributeName="opacity" values="1;0.45;1" dur="0.9s" repeatCount="indefinite"/>` : ''
+  return `<g>${hop}${body(powered, pal)}<g>${wave}${rects(ARM, 11, 9, pal)}</g></g>` +
+    `<g>${pulse}${rects(BUBBLE, 13, 0)}${isStuck ? rects(BANG, 15, 1) : rects(QUERY, 14, 1)}</g>`
 }
 
 // powering up: energy swirls around him, he shakes, sparks rise, then a flash and he transforms
@@ -246,6 +291,7 @@ const sweat = (x: number, y: number) => [[-1, 0], [1, 0.35]].map(([dir, begin]) 
   `<animate attributeName="opacity" values="0;1;0" dur="0.7s" begin="${begin}s" repeatCount="indefinite"/></rect>`).join('')
 
 function buddy(kind: Kind, powered: boolean, isHard: boolean) {
+  if (kind === 'asking') return waving(powered, false)
   if (kind === 'powering') return powerUp()
   const busy = kind !== 'done'
   // gentle bob while working, a hop when done; the prop wiggles; the antenna blinks
@@ -290,14 +336,14 @@ function minis(helpers: readonly (Helper & { pace: number })[]) {
   return SVG_OPEN(crewWidth(helpers.length), H) + drawn.slice(3).join('') + drawn.slice(0, 3).join('') + '</svg>'
 }
 
-function sprite(kind: Kind, powered = false, isHard = false) {
-  return SVG_OPEN(W, H) + buddy(kind, powered, isHard) + '</svg>'
+function sprite(kind: Kind, powered = false, isHard = false, isStuck = false) {
+  return SVG_OPEN(W, H) + (isStuck ? waving(powered, true) : buddy(kind, powered, isHard)) + '</svg>'
 }
 
 // a text buddy for the terminal
 const TEXT_FACE: Record<Kind, string> = {
   thinking: '[o_o] …', reading: '[o_o]▤', searching: '[o_o]⌕', writing: '[o_o]✎',
-  running: '[o_o]▣', shipping: '[o_o]⇪', helpers: '[o_o][o]', powering: '[O_O]⚡ ~*~', done: '[^_^]✓',
+  running: '[o_o]▣', shipping: '[o_o]⇪', helpers: '[o_o][o]', powering: '[O_O]⚡ ~*~', asking: '[o_o]/ ?', done: '[^_^]✓',
 }
 
 // ---------- hooks ----------
@@ -329,16 +375,38 @@ function keepWatch($: EngineInterface) {
       if ((await read($, crew)).length) await tidyCrew($)
       const now = await $.clock.now()
       await update($, work, w => (w && w.active ? { ...w, lookedAt: now } : w))
+      await update($, alert, a => (a ? { ...a, lookedAt: now } : a))
     } catch { /* try again next time */ }
-    if ((await read($, crew)).length || (await read($, work))?.active) keepWatch($)
+    if ((await read($, crew)).length || (await read($, work))?.active || await read($, alert)) keepWatch($)
   })
 }
 
 export const register: Register = on => {
   let clearTimer: { cancel: () => void } | null = null
+  // the calls under way, by what they say they're doing
+  const open = new Map<object, string>()
+
+  // the app says when it starts and stops waiting for the person, and on what
+  on('session.state', async ($, e, next) => {
+    const about = e.status === 'waiting' ? NEEDS[e.waitingFor ?? ''] : undefined
+    const since = await $.clock.now()
+    // name the call it's about only when there's no doubt which one that is
+    const detail = open.size === 1 ? [...open.values()][0]! : ''
+    await update($, alert, (): Alert | null => (about ? { about, detail, since } : null))
+    if (about) keepWatch($)
+    return next(e)
+  })
+
+  // a cleared conversation takes its last question with it
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear') await update($, work, () => null)
+    return next(e)
+  })
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'power-up', description: 'Make the working buddy power up right now' })
+    // one left over from before a reload, answered since
+    try { if ((await $.session.info()).state?.status !== 'waiting') await update($, alert, () => null) } catch { /* it clears at the next change */ }
     if ((await read($, crew)).length || (await read($, work))?.active) keepWatch($)
     return next(e)
   })
@@ -396,7 +464,8 @@ export const register: Register = on => {
       else if (!/^Task(List|Get)$/.test(e.tool)) {
         await update($, plan, change)
         // a list left over from an earlier job shows only once this one touches it
-        await update($, work, w => (w && w.active ? { ...w, isPlanned: true } : w))
+        const ask = e.tool === 'mcp__ccd_turn__wrap_up' ? clip(String((e as Loose).ask ?? ''), 90) : undefined
+        await update($, work, w => (w && w.active ? { ...w, isPlanned: true, ...(ask === undefined ? {} : { ask }) } : w))
       }
       return done
     }
@@ -414,9 +483,13 @@ export const register: Register = on => {
       if (id !== undefined) return w.kind === 'powering' ? { ...w, kind: 'helpers', label: 'Working with helpers' } : w
       return { ...w, kind: d.kind, label: d.label }
     })
-    const result = await next(e)
-    await update($, work, w => w && w.active ? { ...w, steps: w.steps + 1 } : w)
-    return result
+    const call = {}
+    open.set(call, d.label)
+    try {
+      const result = await next(e)
+      await update($, work, w => w && w.active ? { ...w, steps: w.steps + 1 } : w)
+      return result
+    } finally { open.delete(call) }
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -430,14 +503,15 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const w = await read($, work)
     if (w && w.active) {
-      const secs = Math.max(1, Math.round((now - w.startedAt) / 1000))
-      const time = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
+      const time = lasted(now - w.startedAt)
       const tasks = await read($, plan)
       const steps = `${w.steps} step${w.steps === 1 ? '' : 's'}`
-      const how = e.reason === 'aborted' ? 'Stopped' : e.reason === 'answer' ? 'All done' : 'Finished'
-      await update($, work, () => ({ ...w, active: false, kind: 'done', label: how, summary: [w.isPlanned && tasks.length ? tasksText(tasks) : '', steps, time].filter(Boolean).join(' · ') }) as Work)
+      const ask = e.reason === 'answer' ? w.ask || closingQuestion(e.answer) : ''
+      const how = ask ? `Your turn: ${ask}` : e.reason === 'aborted' ? 'Stopped' : e.reason === 'answer' ? 'All done' : 'Finished'
+      await update($, work, () => ({ ...w, active: false, kind: ask ? 'asking' : 'done', label: how, summary: [w.isPlanned && tasks.length ? tasksText(tasks) : '', steps, time].filter(Boolean).join(' · ') }) as Work)
       clearTimer?.cancel()
-      clearTimer = $.clock.after(8000, () => { void update($, work, x => (x && !x.active ? null : x)) })
+      // a question stays up until it's answered; anything else clears by itself
+      if (!ask) clearTimer = $.clock.after(8000, () => { void update($, work, x => (x && !x.active ? null : x)) })
     }
     return next(e)
   })
@@ -447,7 +521,8 @@ export const register: Register = on => {
     const helpers = (await read($, crew)).map(h => ({ ...h, pace: paceOf(h.beats ?? [], h.since, now) }))
     const busy = busyOnes(helpers)
     // helpers can outlast the main job: keep showing them until they finish
-    const w = await read($, work) ?? (helpers.length
+    const need = await read($, alert)
+    const w = await read($, work) ?? (helpers.length || need
       ? { active: true, kind: 'helpers' as const, label: '', steps: 0, startedAt: 0, summary: '' } as Work
       : null)
     if (!w) return next(e)
@@ -461,16 +536,16 @@ export const register: Register = on => {
       : tasks.length ? doneOf(tasks) / tasks.length
       : w.active ? creep(w.steps + 1) : 1
     const isWaiting = w.kind === 'helpers' && helpers.length > 0
-    const label = !isWaiting ? w.label : busy.length ? `${count(busy.length)} working` : 'Helpers finished'
+    const label = need ? `${need.about}${need.detail ? `: ${need.detail}` : ''}` : !isWaiting ? w.label : busy.length ? `${count(busy.length)} working` : 'Helpers finished'
     const team = busy.length && !isWaiting ? count(busy.length) : ''
     const progress = isCrewOnly ? '' : !w.active ? w.summary : tasks.length ? tasksText(tasks) : `step ${w.steps + 1}`
-    const figure = [progress, team].filter(Boolean).join(' · ') || (busy.length ? 'in progress' : 'finishing up')
-    const pace = w.active && !isCrewOnly ? paceOf(w.beats ?? [], w.startedAt, now) : undefined
+    const figure = [need ? `waiting ${lasted(now - need.since)}` : '', progress, team].filter(Boolean).join(' · ') || (busy.length ? 'in progress' : 'finishing up')
+    const pace = w.active && !isCrewOnly && !need ? paceOf(w.beats ?? [], w.startedAt, now) : undefined
     const isFinished = !w.active && value === 1
 
     const { Progress } = ui
     // the bar draws its own label and figure, so they aren't repeated beside it
-    const bar = <Progress label={label} value={value} valueText={figure} color={isFinished ? 'success' : '#d97757'} />
+    const bar = <Progress label={label} value={value} valueText={figure} color={need ? ALERT_PAL.o : isFinished ? 'success' : '#d97757'} />
     const isText = e.surface === 'terminal' || !('Svg' in ui)
     const Pace = (p: number) => 'Svg' in ui && !isText
       ? <Box gap="xs" alignItems="center" width={15} flexShrink={0}><ui.Svg source={meter(p)} alt={`Pace: ${PACE[p]}`} width={24} height={16} /><Text dimColor>{PACE[p]}</Text></Box>
@@ -502,7 +577,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
         <Box gap="sm">
-          <Text color="claude">{w.powered && w.kind !== 'powering' ? TEXT_FACE[w.kind].replace('[o_o]', '[★_★]').replace('[^_^]', '[★▽★]') : TEXT_FACE[w.kind]}{w.kind === 'helpers' && helpers.length ? '[o]'.repeat(Math.min(helpers.length, MAX_MINIS) - 1) : ' ' + '[o]'.repeat(Math.min(helpers.length, MAX_MINIS))}</Text>
+          <Text color={need ? ALERT_PAL.o : 'claude'}>{need ? '[o_o]/ !' : w.powered && w.kind !== 'powering' ? TEXT_FACE[w.kind].replace('[o_o]', '[★_★]').replace('[^_^]', '[★▽★]') : TEXT_FACE[w.kind]}{w.kind === 'helpers' && helpers.length ? '[o]'.repeat(Math.min(helpers.length, MAX_MINIS) - 1) : ' ' + '[o]'.repeat(Math.min(helpers.length, MAX_MINIS))}</Text>
           <Box flexDirection="column" flexGrow={1}>{bar}</Box>
           {pace === undefined ? null : Pace(pace)}
         </Box>
@@ -518,7 +593,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap="xs">
         <Box gap="sm" alignItems="center">
           <Box>
-            <Svg source={sprite(held, w.powered, (pace ?? 0) >= 3)} alt={`Claude's helper: ${label}${team ? `, with ${team}` : ''}`} width={W} height={H} isInteractive />
+            <Svg source={sprite(held, w.powered, (pace ?? 0) >= 3, need !== null)} alt={`Claude's helper: ${label}${team ? `, with ${team}` : ''}`} width={W} height={H} isInteractive />
             {helpers.length ? <Svg source={minis(helpers)} alt={`${count(helpers.length)} beside him`} width={crewWidth(helpers.length)} height={H} isInteractive /> : null}
           </Box>
           <Box flexDirection="column" flexGrow={1}>{bar}</Box>

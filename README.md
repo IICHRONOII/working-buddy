@@ -4,6 +4,8 @@ A small Claude Code add-on. While Claude works, a little pixel-art robot and a p
 
 When Claude keeps a task list, the bar is real: it shows tasks done out of all of them. Without a list it fills a little with each step and shows the step count instead. Up to four sub-agents get a row of their own under the bar, with what they were sent to do, what they are on now, and their own progress. The little meter beside each bar shows how hard they are working, from "taking it easy" to "flat out", judged by how many steps they started in the last minute. Anyone working hard speeds up and sweats.
 
+When Claude is stuck until you answer (a permission prompt or a question box), he turns blue, waves and says what he needs and how long he has been waiting. When Claude finishes with a question for you, he keeps his colours, waves with a "?" and shows the question until your next message.
+
 Type `/power-up` to make him power up any time.
 
 ## Install
