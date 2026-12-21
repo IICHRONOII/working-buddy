@@ -1,5 +1,5 @@
 export type Kind = 'thinking' | 'reading' | 'searching' | 'writing' | 'running' | 'shipping' | 'helpers' | 'powering' | 'asking' | 'done'
-export type Work = { active: boolean; kind: Kind; label: string; steps: number; startedAt: number; summary: string; powered?: boolean; chargeUntil?: number; beats?: number[]; lookedAt?: number; isPlanned?: boolean; ask?: string }
+export type Work = { active: boolean; kind: Kind; label: string; steps: number; startedAt: number; summary: string; powered?: boolean; chargeUntil?: number; beats?: number[]; lookedAt?: number; isPlanned?: boolean; ask?: string; jobSteps?: number; after?: { kind: Kind; label: string } }
 
 // Claude is stuck until the person answers: what it needs, the call it's about when that's certain, and since when
 export type Alert = { about: string; detail: string; since: number; lookedAt?: number }

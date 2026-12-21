@@ -9,7 +9,7 @@ type Kit = Parameters<TestBody>
 // the engine beneath the add-on: a clock the test moves, and the agents it says are running
 function engine(on: Kit[1], agents: () => { id: string; status: string }[] = () => []) {
   const clock = mock.clock(on, { now: 1000 })
-  on('tool.call', () => ({ result: {} }))
+  on('tool.call', (_, e) => ((e as { slow?: boolean }).slow ? new Promise(() => {}) : { result: {} }) as never)
   on('agent.list', () => ({ value: agents() }) as never)
   on('turn.start', () => ({ turnId: 't' }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
@@ -89,4 +89,33 @@ test('the terminal gets a text buddy, with one small face per sub-agent', async 
   await $.turn.start({ turnId: 'b', text: '', agentId: 'b1' })
   expect(await line(/o_o/)).toContain('[o][o]')
   expect(await line(/step/)).toContain('step 2 · 2 helpers')
+})
+
+test('a long step shows its own name once the charge is over', async ($, on) => {
+  const clock = engine(on)
+  await $.turn.start({ turnId: 'main', text: '' })
+  for (let i = 1; i <= 4; i++) await read($, `${i}.md`)
+  void $.tool.call({ tool: 'Bash', command: 'x', description: 'Run every test', slow: true } as never)
+  await clock.advance(100)
+  expect((await look($))?.alt).toContain('Powering up')
+  await clock.advance(3100)
+  expect((await look($))?.alt).toContain('Run every test')
+  // and on demand, mid-step, it comes back to the same step
+  await $.command.run({ command: 'power-up', args: '' } as never)
+  expect((await look($))?.alt).toContain('Powering up')
+  await clock.advance(3100)
+  expect((await look($))?.alt).toContain('Run every test')
+})
+
+test("a helper's steps aren't counted as his own", async ($, on) => {
+  engine(on)
+  await $.turn.start({ turnId: 'main', text: '' })
+  await read($, 'a.md')
+  await $.turn.start({ turnId: 'a', text: '', agentId: 'a1' })
+  for (let i = 0; i < 3; i++) await read($, 'b.md', 'a1')
+  await $.turn.complete({ turnId: 'main', answer: 'Done.', reason: 'answer' } as never)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  const box = await ui.find({ type: 'Box' } as never) as unknown as { text: string }
+  expect(box.text).toContain('All done 1 step')
+  await ui.unmount()
 })

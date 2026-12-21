@@ -348,7 +348,7 @@ const TEXT_FACE: Record<Kind, string> = {
 
 // ---------- hooks ----------
 
-const POWER_AT = 5 // he powers up as this step of a turn begins
+const POWER_AT = 5 // he powers up as this step of a job begins, the helpers' steps included
 
 const busyOnes = (helpers: readonly Helper[]) => helpers.filter(h => h.kind !== 'done')
 const count = (n: number) => `${n} helper${n === 1 ? '' : 's'}`
@@ -364,6 +364,13 @@ async function tidyCrew($: EngineInterface) {
   await update($, crew, hs => hs.filter(keep).map(named))
 }
 
+// the charge is over: back to showing the step under way
+async function endCharge($: EngineInterface) {
+  const now = await $.clock.now()
+  await update($, work, w => (w && w.active && w.kind === 'powering' && now >= (w.chargeUntil ?? 0)
+    ? { ...w, kind: w.after?.kind ?? 'thinking', label: w.after?.label ?? 'Thinking it over' } : w))
+}
+
 // while anyone is working, look again every few seconds: at who's still here, and at how hard they're going
 let isWatching = false
 function keepWatch($: EngineInterface) {
@@ -373,6 +380,7 @@ function keepWatch($: EngineInterface) {
     isWatching = false
     try {
       if ((await read($, crew)).length) await tidyCrew($)
+      await endCharge($)
       const now = await $.clock.now()
       await update($, work, w => (w && w.active ? { ...w, lookedAt: now } : w))
       await update($, alert, a => (a ? { ...a, lookedAt: now } : a))
@@ -397,9 +405,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // a cleared conversation takes its last question with it
+  // a conversation that's cleared or swapped for another takes its question and task list with it
   on('session.end', async ($, e, next) => {
-    if (e.reason === 'clear') await update($, work, () => null)
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      await update($, work, () => null)
+      await update($, plan, () => [])
+      await update($, alert, () => null)
+    }
     return next(e)
   })
 
@@ -407,7 +419,11 @@ export const register: Register = on => {
     await $.command.register({ name: 'power-up', description: 'Make the working buddy power up right now' })
     // one left over from before a reload, answered since
     try { if ((await $.session.info()).state?.status !== 'waiting') await update($, alert, () => null) } catch { /* it clears at the next change */ }
-    if ((await read($, crew)).length || (await read($, work))?.active) keepWatch($)
+    // a reload takes the timers with it: finish what they were going to do
+    const old = await read($, work)
+    if (old && !old.active && old.kind === 'powering') await update($, work, () => null)
+    if (old && !old.active && old.kind === 'done') clearTimer = $.clock.after(8000, () => { void update($, work, x => (x && !x.active && x.kind === 'done' ? null : x)) })
+    if ((await read($, crew)).length || old?.active) keepWatch($)
     return next(e)
   })
 
@@ -418,7 +434,8 @@ export const register: Register = on => {
       const w = await read($, work)
       clearTimer?.cancel(); clearTimer = null
       if (w && w.active) {
-        await update($, work, (x): Work | null => x && x.active ? { ...x, kind: 'powering', label: 'Powering up!', powered: true, chargeUntil: now + 3000 } : x)
+        await update($, work, (x): Work | null => x && x.active ? { ...x, after: x.kind === 'powering' ? x.after : { kind: x.kind, label: x.label }, kind: 'powering', label: 'Powering up!', powered: true, chargeUntil: now + 3000 } : x)
+        $.clock.after(3050, () => { void endCharge($) })
       } else {
         await update($, work, () => ({ active: false, kind: 'powering', label: 'Powering up!', steps: 0, startedAt: now, summary: 'charging…', powered: true, chargeUntil: now + 3000 }) as Work)
         clearTimer = $.clock.after(3200, () => {
@@ -477,17 +494,18 @@ export const register: Register = on => {
     await update($, work, (w): Work | null => {
       if (!w || !w.active) return w
       // a big job: on reaching step POWER_AT he powers up once, then stays transformed for the rest of the turn
-      if (!w.powered && w.steps + 1 >= POWER_AT) return { ...w, kind: 'powering', label: 'Powering up for a big job', powered: true, chargeUntil: now + 3000 }
-      if (w.chargeUntil && now < w.chargeUntil) return w
+      if (!w.powered && (w.jobSteps ?? w.steps) + 1 >= POWER_AT) return { ...w, after: id === undefined ? d : { kind: w.kind, label: w.label }, kind: 'powering', label: 'Powering up for a big job', powered: true, chargeUntil: now + 3000 }
       // a helper's own steps show on the helper, not on the main robot
-      if (id !== undefined) return w.kind === 'powering' ? { ...w, kind: 'helpers', label: 'Working with helpers' } : w
+      if (id !== undefined) return w
+      if (w.chargeUntil && now < w.chargeUntil) return { ...w, after: d }
       return { ...w, kind: d.kind, label: d.label }
     })
+    if ((await read($, work))?.chargeUntil === now + 3000) $.clock.after(3050, () => { void endCharge($) })
     const call = {}
     open.set(call, d.label)
     try {
       const result = await next(e)
-      await update($, work, w => w && w.active ? { ...w, steps: w.steps + 1 } : w)
+      await update($, work, w => w && w.active ? { ...w, steps: w.steps + (id === undefined ? 1 : 0), jobSteps: (w.jobSteps ?? w.steps) + 1 } : w)
       return result
     } finally { open.delete(call) }
   })
@@ -525,10 +543,18 @@ export const register: Register = on => {
     const w = await read($, work) ?? (helpers.length || need
       ? { active: true, kind: 'helpers' as const, label: '', steps: 0, startedAt: 0, summary: '' } as Work
       : null)
-    if (!w) return next(e)
-    const isCrewOnly = !w.startedAt
     const ui = $.ui.resolve(e)
-    const { Box, Text } = ui
+    const { Box, Button, Text } = ui
+    // opening a helper shows its own conversation; the app only allows it from a press like this
+    const viewed = e.props.view?.agentId
+    const show = async (agentId: string | undefined, name: string) => {
+      const went = await $.ui.view(agentId === undefined ? {} : { agentId })
+      if (went.deny !== undefined) $.ui.toast(`Couldn't open ${name}: ${went.deny}`)
+    }
+    const back = viewed === undefined ? null : <Button key="back" label="Back to main" onPress={() => show(undefined, 'the main conversation')} />
+    // with nothing left to show, someone still reading a helper keeps the way back
+    if (!w) return back ? <Box>{back}</Box> : next(e)
+    const isCrewOnly = !w.startedAt
     // with a task list the bar is real: tasks done out of all of them. Without one it fills
     // toward the end as steps add up, and says "step 7" rather than claim a percentage
     const tasks = w.isPlanned ? await read($, plan) : []
@@ -567,6 +593,7 @@ export const register: Register = on => {
             <Progress label={`${clip(one.name ?? 'Helper', 32)}: ${clip(one.label, 44)}`} value={isDone ? 1 : own.length ? doneOf(own) / own.length : creep(one.steps ?? 0)} valueText={own.length ? `${tasksText(own)} · ${steps}` : steps} color={isDone ? 'success' : shirt} />
           </Box>
           {isDone ? null : Pace(one.pace)}
+          {one.id === viewed ? null : <Button key={`open-${one.id}`} label="Open" dimColor onPress={() => show(one.id, one.name ?? 'that helper')} />}
         </Box>
       )
     })
@@ -580,6 +607,7 @@ export const register: Register = on => {
           <Text color={need ? ALERT_PAL.o : 'claude'}>{need ? '[o_o]/ !' : w.powered && w.kind !== 'powering' ? TEXT_FACE[w.kind].replace('[o_o]', '[★_★]').replace('[^_^]', '[★▽★]') : TEXT_FACE[w.kind]}{w.kind === 'helpers' && helpers.length ? '[o]'.repeat(Math.min(helpers.length, MAX_MINIS) - 1) : ' ' + '[o]'.repeat(Math.min(helpers.length, MAX_MINIS))}</Text>
           <Box flexDirection="column" flexGrow={1}>{bar}</Box>
           {pace === undefined ? null : Pace(pace)}
+          {back}
         </Box>
         {crewRows}
         </Box>
@@ -598,6 +626,7 @@ export const register: Register = on => {
           </Box>
           <Box flexDirection="column" flexGrow={1}>{bar}</Box>
           {pace === undefined ? null : Pace(pace)}
+          {back}
         </Box>
         {crewRows}
       </Box>
