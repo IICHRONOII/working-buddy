@@ -1,10 +1,14 @@
 export type Kind = 'thinking' | 'reading' | 'searching' | 'writing' | 'running' | 'shipping' | 'helpers' | 'powering' | 'done'
-export type Work = { active: boolean; kind: Kind; label: string; steps: number; startedAt: number; summary: string; powered?: boolean; chargeUntil?: number }
-// one sub-agent at work: what it's doing, its shirt colour, when it joined, and whether it's just arriving
-export type Helper = { id: string; kind: Kind; label: string; shirt: number; since: number; isNew: boolean }
+export type Work = { active: boolean; kind: Kind; label: string; steps: number; startedAt: number; summary: string; powered?: boolean; chargeUntil?: number; beats?: number[]; lookedAt?: number; isPlanned?: boolean }
+
+// one entry of the task list Claude keeps for a job
+export type PlanItem = { id: string; status: 'pending' | 'in_progress' | 'completed' }
+// one sub-agent at work: what it's doing, its shirt colour, when it joined, whether it's just arriving,
+// what it was sent to do, its steps so far, when its recent steps began, and its own task list
+export type Helper = { id: string; kind: Kind; label: string; shirt: number; since: number; isNew: boolean; name?: string; steps?: number; beats?: number[]; plan?: PlanItem[] }
 
 declare module 'claude-code' {
   interface PluginState {
-    'working-buddy': { work: Work | null; crew: Helper[] }
+    'working-buddy': { work: Work | null; crew: Helper[]; plan: PlanItem[] }
   }
 }

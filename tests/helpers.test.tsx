@@ -16,18 +16,26 @@ test('sub-agents join, work, finish and leave without ending the main job', asyn
     return svg?.props
   }
 
+  // the drawing of the helpers beside him
+  const beside = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+    const all = await ui.findAll({ type: 'Svg' } as never) as unknown as NonNullable<Drawn>[]
+    await ui.unmount()
+    return all.find(x => /beside him/.test(x.props.alt))?.props.width
+  }
+
   await $.turn.start({ turnId: 'main', text: '' })
   await $.tool.call({ tool: 'Agent', description: 'look around', prompt: 'x' } as never)
   await $.turn.start({ turnId: 'a', text: '', agentId: 'a1' })
   await $.turn.start({ turnId: 'b', text: '', agentId: 'b1' })
   expect((await look())?.alt).toContain('2 helpers working')
-  expect((await look())?.width).toBe(54 + 2 * 33)
+  expect(await beside()).toBe(2 * 33)
 
   await $.turn.complete({ turnId: 'b', agentId: 'b1', answer: '', reason: 'answer' } as never)
   await $.tool.call({ tool: 'Read', file_path: '/x/notes.md', agentId: 'a1' } as never)
-  expect((await look())?.alt).toContain('Helper: Reading notes.md')
+  expect((await look())?.alt).toContain('1 helper working')
   await clock.advance(2500)
-  expect((await look())?.width).toBe(54 + 33)
+  expect(await beside()).toBe(33)
 
   // the main job ends first: the band stays for the helper that's still out
   await $.turn.complete({ turnId: 'main', answer: '', reason: 'answer' } as never)

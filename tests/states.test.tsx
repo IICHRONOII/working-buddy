@@ -67,7 +67,7 @@ test('a long-running sub-agent stays until it really stops', async ($, on) => {
   await $.turn.complete({ turnId: 'main', answer: '', reason: 'answer' } as never)
   await clock.advance(60_000)
   await read($, 'big.md', 'a1')
-  expect((await look($))?.alt).toContain('Helper: Reading big.md')
+  expect((await look($))?.alt).toContain('1 helper working')
   agents = [{ id: 'a1', status: 'killed' }]
   await clock.advance(6000)
   expect(await look($)).toBeUndefined()
